@@ -143,7 +143,8 @@ def cmd_songlist(args):
         flags["--col-id"] = "ID"
     for k, v in flags.items():
         cmd += [k, v]
-    subprocess.run(cmd, check=True, stdin=subprocess.DEVNULL)
+    # Converter chatter goes to stderr so this command's stdout stays pure JSON.
+    subprocess.run(cmd, check=True, stdin=subprocess.DEVNULL, stdout=sys.stderr)
 
     json_path = os.path.splitext(args.xlsx)[0] + ".json"
     with open(json_path, encoding="utf-8") as f:
