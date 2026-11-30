@@ -19,6 +19,15 @@
       "deadline": "2026-06-13T22:00:00.000Z"
     },
     {
+      "slug": "2026-fall-ops",
+      "title": "2026 Fall OPs",
+      "description": "Party rank sorter for all 2026 Fall anime openings",
+      "tags": [
+        "Seasonal"
+      ],
+      "deadline": "2026-12-27T04:00:00.000Z"
+    },
+    {
       "slug": "2026-spring-eds",
       "title": "2026 Spring EDs",
       "description": "Party rank sorter for all 2026 Spring anime endings",
