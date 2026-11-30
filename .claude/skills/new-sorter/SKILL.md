@@ -1,6 +1,6 @@
 ---
 name: new-sorter
-description: Create and push a new pr-sorter/* branch (songList.ts from a party-rank sheet, favicon, config.ts with deadline) for this repo. Use when the user wants to make/create/set up a new sorter or party rank sorter, or pastes a party-rank bot message ("Here's your **<Title>** sheet link ... Deadline: <t:...:F>").
+description: Create and push a new pr-sorter/* branch (songList.ts from a party-rank sheet, favicon, config.ts with deadline), or sync an existing sorter branch with its sheet song by song. Use when the user wants to make/create/set up a new sorter, update/sync/fix an existing sorter from its sheet, or pastes a party-rank bot message ("Here's your **<Title>** sheet link ... Deadline: <t:...:F>").
 argument-hint: "<pasted PR bot message | sheet URL | xlsx path> [image URL/path] [extra notes]"
 ---
 
@@ -37,11 +37,19 @@ Derive the rest and ask only for what's missing or ambiguous, **in one AskUserQu
 
 | Input | Default / how to infer |
 |---|---|
-| Slug | kebab-case of the title (`2026-fall-eds`); also the `localStoragePrefix`. Must not collide with `git branch -a` |
+| Slug | kebab-case of the title (`2026-fall-eds`); also the `localStoragePrefix`. See "Existing branch?" below |
 | Tags | Season/year titles → `Seasonal`; one artist → `Artist`; one series → `Franchise`; nominations → `Nominations` |
 | Description | Seasonal: `Party rank sorter for all <Season> <Year> anime openings`/`endings`; Artist: `Party rank sorter for <Artist> anime songs`; Franchise: `Party rank sorter for <Franchise> anime songs` |
 | Deadline (no timestamp) | Local time the user gives, in Europe/Riga unless they name another zone |
 | Favicon | Image URL or local path. **Ask** for this unless given. If the user wants you to find one, WebSearch for candidates, show 2–4 image URLs, and download only the one they pick |
+
+### Existing branch?
+
+Before asking anything, run `git fetch -q origin` and check for the slug among
+`git branch -a --list '*pr-sorter/*'`. Also look for near-matches (same season/artist with a different
+slug spelling, e.g. `2026-fall-eds` vs `fall-2026-eds`), and compare the title against each
+branch's `config.ts` title if unsure. If a sorter for this sheet already exists, **don't create a
+new one — switch to [Update mode](#update-mode-existing-sorter)** and tell the user you did.
 
 ## 2. Song list
 
@@ -137,8 +145,42 @@ git switch main
 The deploy workflow publishes it at `https://<owner>.github.io/pr-sorter/<slug>/` (owner from
 `git remote get-url origin`). Mention the Actions run: `gh run list --branch pr-sorter/<slug> -L 1`.
 
-## Updating an existing sorter
+## Update mode (existing sorter)
 
-The same helpers work for edits on an existing branch (regenerate `songList.ts` after the
-mastersheet gained links, move the deadline, swap the icon): `git switch pr-sorter/<slug>`, run
-the relevant step, commit with a descriptive message, confirm, push.
+Used when the branch already exists, or when the user asks to sync/refresh/fix a sorter from its
+sheet. Never regenerate `songList.ts` wholesale here — branches carry manual fixes (extra mp3
+links, added songs) that the sheet may not have.
+
+1. `git switch pr-sorter/<slug>` (track `origin/` if only remote; make sure it's not behind
+   origin).
+2. `fetch` + `columns` as in step 2, then generate the sheet's list **into the work dir**, not the
+   repo: `T songlist "$WORK/sheet/source.xlsx" --out "$WORK/sheet/songList.ts" …`. Match the
+   branch's naming: if the branch's names are `"Song" by Artist`, pass `--quote-names`.
+3. Compare:
+   ```bash
+   T compare customize/songList.ts "$WORK/sheet/songList.ts"
+   ```
+   The report has:
+   - `changed` — per song + field, branch value vs sheet value. AMQ links compare by file
+     name only (`eudist`/`naedist` host differences are ignored); proposed links already use the
+     branch's host (`branch_host`).
+   - `added` — songs in the sheet but not on the branch.
+   - `removed` — songs on the branch but not in the sheet (often songs added by hand — be careful).
+   - `kept_branch_only_links` — links on the branch that the sheet lacks. These are never removed;
+     just mention them.
+4. Also compare the bot message's title/deadline (via `T deadline`) with `customize/config.ts`,
+   and list any difference.
+5. Show the user a compact table of all differences (ID, song, field, branch → sheet). If there
+   are none, say the sorter is already in sync and stop. Otherwise ask which to apply (all,
+   specific IDs, removals).
+6. Apply only what was approved, editing the file in place (other songs' formatting untouched):
+   ```bash
+   T compare customize/songList.ts "$WORK/sheet/songList.ts" --apply all            # or --apply 21,45
+   T compare customize/songList.ts "$WORK/sheet/songList.ts" --apply 21 --remove 13 # removals are explicit
+   ```
+   Edit `config.ts` by hand for approved deadline/title changes.
+7. `npx tsc --noEmit`, `git diff` sanity check, commit with a message naming what changed (e.g.
+   `Update Fool Night ED1 video link from mastersheet`, `Sync 3 songs from mastersheet`), then
+   confirm and push as in step 5, and `git switch main`.
+
+The favicon helper (step 3) can also swap an existing sorter's icon.

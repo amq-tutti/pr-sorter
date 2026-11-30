@@ -10,6 +10,8 @@ Subcommands:
             optionally wrapping bare song titles in quotes.
   deadline  Convert a local date/time to the ISO 8601 UTC string config.ts uses.
   favicon   Center-crop an image to 1:1 and write a multi-size .ico (+ preview .png).
+  compare   Diff an existing branch songList.ts against one freshly generated from the
+            sheet, song by song; with --apply/--remove, edit only those songs in place.
 """
 import argparse
 import json
@@ -207,6 +209,139 @@ def cmd_favicon(args):
     print(f"Wrote {args.out} (16/32/48/64) and preview {args.preview}")
 
 
+# ---------------------------------------------------------------- compare
+SONG_FIELDS = ("anime", "name", "video", "mp3", "full")
+AMQ_RE = re.compile(r"^https://(\w+)dist\.animemusicquiz\.com/(.+)$")
+OBJ_RE = re.compile(r"\{[^{}]*\}")
+
+
+def load_songlist(path):
+    text = open(path, encoding="utf-8").read()
+    body = text[text.index("= [") + 2: text.rindex("] satisfies") + 1]
+    songs = json.loads(re.sub(r",(\s*[\]}])", r"\1", body))
+    return text, songs
+
+
+def media_key(v):
+    """AMQ links compare by file name only - the app rewrites the host by region."""
+    if isinstance(v, str):
+        m = AMQ_RE.match(v)
+        if m:
+            return "amq:" + m.group(2)
+    return v or None
+
+
+def with_host(url, host):
+    m = AMQ_RE.match(url) if isinstance(url, str) else None
+    return f"https://{host}dist.animemusicquiz.com/{m.group(2)}" if m and host else url
+
+
+def dominant_host(songs):
+    from collections import Counter
+
+    hosts = Counter(m.group(1) for s in songs for f in ("video", "mp3", "full")
+                    if isinstance(s.get(f), str) and (m := AMQ_RE.match(s[f])))
+    return hosts.most_common(1)[0][0] if hosts else None
+
+
+def song_spans(text):
+    """id -> (start, end) of each song object literal in the TS source."""
+    spans = {}
+    for m in OBJ_RE.finditer(text):
+        idm = re.search(r'"?id"?\s*:\s*(\d+)', m.group(0))
+        if idm:
+            spans[int(idm.group(1))] = (m.start(), m.end())
+    return spans
+
+
+def render_like(obj, original, text, start):
+    """Serialize obj in the same style (one-line or multi-line + indent) as `original`."""
+    if "\n" not in original:
+        return json.dumps(obj, ensure_ascii=False)
+    lines = original.splitlines()
+    inner = re.match(r"\s*", lines[1]).group(0)
+    closing = re.match(r"\s*", lines[-1]).group(0)
+    out = json.dumps(obj, ensure_ascii=False, indent=4).splitlines()
+    return "\n".join([out[0]] + [inner + l[4:] for l in out[1:-1]] + [closing + out[-1]])
+
+
+def cmd_compare(args):
+    text, branch = load_songlist(args.branch)
+    _, sheet = load_songlist(args.sheet)
+    old = {s["id"]: s for s in branch}
+    new = {s["id"]: s for s in sheet}
+    host = dominant_host(branch)
+
+    changed, kept, added, removed = [], [], [], []
+    for i in sorted(old.keys() & new.keys()):
+        o, n = old[i], new[i]
+        for f in SONG_FIELDS:
+            if f not in o and f not in n:
+                continue
+            ov, nv = o.get(f), n.get(f)
+            same = media_key(ov) == media_key(nv) if f in ("video", "mp3", "full") else ov == nv
+            if same:
+                continue
+            if f in ("video", "mp3", "full") and ov and not nv:
+                kept.append({"id": i, "field": f, "branch": ov})  # manual fix on branch; never wiped
+                continue
+            changed.append({"id": i, "name": o.get("name"), "field": f, "branch": ov,
+                            "sheet": with_host(nv, host) if f != "anime" and f != "name" else nv})
+    for i in sorted(new.keys() - old.keys()):
+        added.append({k: (with_host(v, host) if k in ("video", "mp3", "full") else v) for k, v in new[i].items()})
+    for i in sorted(old.keys() - new.keys()):
+        removed.append({"id": i, "name": old[i].get("name"), "anime": old[i].get("anime")})
+
+    report = {"branch_host": host, "changed": changed, "added": added, "removed": removed,
+              "kept_branch_only_links": kept}
+
+    if args.apply or args.remove:
+        apply_ids = ({c["id"] for c in changed} | {a["id"] for a in added}) if args.apply == "all" else \
+            {int(x) for x in (args.apply or "").split(",") if x.strip()}
+        remove_ids = {int(x) for x in (args.remove or "").split(",") if x.strip()}
+        unknown = remove_ids - {r["id"] for r in removed}
+        if unknown:
+            sys.exit(f"--remove ids not in the 'removed' list: {sorted(unknown)}")
+
+        updated = {i: dict(old[i]) for i in old}
+        for c in changed:
+            if c["id"] in apply_ids:
+                updated[c["id"]][c["field"]] = c["sheet"]
+
+        spans = song_spans(text)
+        edits = []  # (start, end, replacement) applied back-to-front
+        for i in apply_ids & old.keys():
+            if updated[i] != old[i]:
+                s, e = spans[i]
+                edits.append((s, e, render_like(updated[i], text[s:e], text, s)))
+        for i in remove_ids:
+            s, e = spans[i]
+            line_start = text.rfind("\n", 0, s) + 1
+            m = re.match(r"\s*,?[ \t]*\n?", text[e:])
+            edits.append((line_start, e + m.end(), ""))
+        new_objs = [a for a in added if a["id"] in apply_ids]
+        if new_objs:
+            last_s, last_e = max(spans.values(), key=lambda se: se[1])
+            sample = text[last_s:last_e]
+            lead = text[text.rfind("\n", 0, last_s) + 1:last_s]
+            rendered = [render_like(o, sample, text, last_s) for o in new_objs]
+            comma = re.match(r"\s*,", text[last_e:])
+            if comma:
+                pos, ins = last_e + comma.end(), "".join(f"\n{lead}{r}," for r in rendered)
+            else:
+                pos, ins = last_e, "".join(f",\n{lead}{r}" for r in rendered)
+            edits.append((pos, pos, ins))
+        for s, e, r in sorted(edits, key=lambda x: x[0], reverse=True):
+            text = text[:s] + r + text[e:]
+        with open(args.out or args.branch, "w", encoding="utf-8") as f:
+            f.write(text)
+        load_songlist(args.out or args.branch)  # sanity check: still parses
+        report["applied"] = {"updated_or_added": sorted(apply_ids & (old.keys() | new.keys())),
+                             "removed": sorted(remove_ids), "written": args.out or args.branch}
+
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -240,6 +375,14 @@ def main():
     v.add_argument("--preview", required=True, help="Where to write a 256px PNG preview of the crop")
     v.add_argument("--gravity", default="center", help="Crop anchor: center, north, south, east, west, ...")
     v.set_defaults(func=cmd_favicon)
+
+    k = sub.add_parser("compare")
+    k.add_argument("branch", help="Existing songList.ts (e.g. customize/songList.ts on the sorter branch)")
+    k.add_argument("sheet", help="songList.ts freshly generated from the sheet (in the work dir)")
+    k.add_argument("--apply", help='"all" (changed + added songs) or comma-separated song IDs')
+    k.add_argument("--remove", help="Comma-separated IDs from the 'removed' list to delete")
+    k.add_argument("--out", help="Write here instead of overwriting the branch file")
+    k.set_defaults(func=cmd_compare)
 
     args = p.parse_args()
     args.func(args)
