@@ -147,7 +147,7 @@ export const songList = [
         "id": 21,
         "anime": "Fool Night - Ending 1",
         "name": "\"Iki\" by Nowlu",
-        "video": "https://naedist.animemusicquiz.com/ebzzyi.webm",
+        "video": "https://naedist.animemusicquiz.com/pdxtuk.webm",
         "mp3": null
     },
     {
