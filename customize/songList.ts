@@ -156,5 +156,12 @@ export const songList = [
         "name": "\"I'm in You\" by Hironobu Kageyama & KUKO",
         "video": "https://naedist.animemusicquiz.com/puztjm.webm",
         "mp3": null
+    },
+    {
+        "id": 23,
+        "anime": "The World Is Dancing - IN",
+        "name": "\"Shirabyoushi no Uta -Sono Ichi-\" by IKUKO",
+        "video": "https://naedist.animemusicquiz.com/qm70y1.webm",
+        "mp3": null
     }
 ] satisfies Song[];
