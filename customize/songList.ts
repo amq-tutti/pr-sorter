@@ -154,7 +154,7 @@ export const songList = [
         "id": 22,
         "anime": "Welsh & Shedar - IN",
         "name": "\"I'm in You\" by Hironobu Kageyama & KUKO",
-        "video": "https://naedist.animemusicquiz.com/puztjm.webm",
+        "video": "https://nawdist.animemusicquiz.com/dp3kml.webm",
         "mp3": null
     },
     {
